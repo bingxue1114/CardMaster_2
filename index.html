@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CardMaster Pro Elite v3.4.6</title>
+    <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/bingxue1114/CardMaster/main/icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #f1f5f9; color: #1e293b; overflow-x: hidden; }
+        .glass-header { background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); }
+        /* 核心修復：確保設定彈窗 z-index 高於一切 */
+        .modal-blur { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(8px); background-color: rgba(15, 23, 42, 0.6); }
+        .search-suggestions { position: absolute; left: 0; right: 0; top: 100%; background: white; border-radius: 1.5rem; border: 1px solid #e2e8f0; box-shadow: 0 10px 25px rgba(0,0,0,0.1); z-index: 100; margin-top: 5px; overflow: hidden; }
+        .suggestion-item { padding: 12px 20px; border-bottom: 1px solid #f8fafc; cursor: pointer; font-weight: 700; color: #475569; font-size: 13px; }
+        .suggestion-item:active { background-color: #f1f5f9; }
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .sync-loading { animation: spin 1s linear infinite; }
+        .custom-scroll::-webkit-scrollbar { width: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        [v-cloak] { display: none; }
+    </style>
+</head>
+<body class="max-w-md mx-auto min-h-screen pb-32">
+
+<div id="app" v-cloak @click="isSearching = false">
+    <transition name="fade">
+        <div v-if="toast.show" class="fixed top-5 left-1/2 -translate-x-1/2 z-[2000] bg-slate-900 text-amber-400 px-6 py-3 rounded-full font-black text-sm shadow-2xl flex items-center gap-2 border border-amber-400/20">
+            <i :class="isSyncing ? 'fas fa-sync-alt sync-loading' : 'fas fa-info-circle'"></i> {{ toast.msg }}
+        </div>
+    </transition>
+
+    <header class="p-6 glass-header text-white rounded-b-[2.5rem] shadow-2xl mb-6 sticky top-0 z-[60] flex justify-between items-center">
+        <h1 class="text-2xl font-black text-amber-400 tracking-tighter">CardMaster</h1>
+        <div class="flex gap-2 items-center">
+            <div @click.stop="syncFromCloud" class="cursor-pointer bg-white/10 px-3 py-2 rounded-full border border-white/20 text-[10px] font-bold text-amber-200 active:scale-95 transition-all">
+                <i :class="['fas fa-sync-alt mr-1', isSyncing ? 'sync-loading' : '']"></i>同步
+            </div>
+            <button @click.stop="showSettings = true" class="bg-amber-400 w-10 h-10 rounded-full flex items-center justify-center text-slate-900 shadow-lg active:scale-90 transition-all">
+                <i class="fas fa-cog text-sm"></i>
+            </button>
+        </div>
+    </header>
+
+    <div class="px-5 space-y-4 mb-8">
+        <div class="relative">
+            <div class="bg-white rounded-2xl p-4 shadow-xl flex items-center gap-3" @click.stop="isSearching = true">
+                <i class="fas fa-search text-amber-500"></i>
+                <input v-model="skInput" @focus="isSearching = true" type="text" placeholder="搜尋消費通路..." class="w-full font-bold outline-none text-slate-700">
+            </div>
+            <div v-if="isSearching && filteredSuggestions.length > 0" class="search-suggestions">
+                <div v-for="shop in filteredSuggestions" :key="shop" @click.stop="selectSuggestion(shop)" class="suggestion-item">{{ shop }}</div>
+            </div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 shadow-lg flex items-center gap-3 border border-slate-100">
+            <div class="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white font-bold">$</div>
+            <input v-model.number="amount" type="number" class="w-full font-bold text-xl outline-none" placeholder="金額">
+        </div>
+    </div>
+
+    <div class="px-5 space-y-6">
+        <div v-for="(res, index) in sortedResults" :key="res.id" class="bg-white p-6 rounded-[2.5rem] relative shadow-xl border-2 transition-all" :class="index === 0 ? 'border-amber-400 ring-4 ring-amber-400/5' : 'border-transparent'">
+            <button @click.stop="openEditModal(res)" class="absolute top-6 right-6 w-9 h-9 flex items-center justify-center bg-slate-100 text-slate-400 rounded-full active:scale-90 z-10 border border-slate-200"><i class="fas fa-edit text-xs"></i></button>
+
+            <div class="mb-5">
+                <span class="text-[10px] font-black text-slate-400 uppercase tracking-widest">{{ res.bank }}</span>
+                <h3 class="text-xl font-black text-slate-900 leading-tight">{{ res.name }}</h3>
+                <div class="flex items-end justify-between mt-2">
+                    <div class="flex items-baseline gap-1">
+                        <span class="text-4xl font-black tracking-tighter">{{ res.displayRate.toFixed(1) }}</span><span class="text-sm font-bold text-slate-400">%</span>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-[9px] text-slate-400 font-black">本筆預估</p>
+                        <p class="text-2xl font-black text-emerald-600">+{{ res.totalPoints.toLocaleString() }}</p>
+                    </div>
+                </div>
+            </div>
+
+            <div v-if="res.hasStepTask" class="bg-slate-900 rounded-2xl p-4 mb-4 flex justify-between items-center text-white">
+                <div class="flex flex-col"><span class="text-[9px] text-white/40 uppercase">階梯次數</span><span class="text-sm font-black text-amber-400">{{ res.taskCount || 0 }}</span></div>
+                <div class="flex gap-2">
+                    <button @click.stop="updateCardTask(res.id, -1)" class="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center">-</button>
+                    <button @click.stop="updateCardTask(res.id, 1)" class="w-8 h-8 bg-amber-400 text-slate-900 rounded-lg flex items-center justify-center font-black">+</button>
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <div v-for="rule in res.filteredRules" :key="rule.name" class="p-4 rounded-2xl border flex flex-col gap-2 bg-slate-50" :class="(rule.isSoldOut || rule.isExcluded) ? 'opacity-40 grayscale' : ''">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-black">{{ rule.name }}</span>
+                            <i v-if="rule.hasShopGroups" @click.stop="showShopModal(rule)" class="fas fa-store text-amber-500 text-[10px] cursor-pointer"></i>
+                            <button @click.stop="resetRuleProgress(res.id, rule.name)" class="text-slate-300 text-[9px] hover:text-red-400"><i class="fas fa-undo"></i></button>
+                        </div>
+                        <span class="text-[10px] font-black bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">{{ rule.currentRate }}%</span>
+                    </div>
+                    <div class="flex justify-between items-end border-t pt-2 text-[9px] font-bold text-slate-500">
+                        <div>已刷: <span class="text-slate-800">${{ Math.floor(rule.currentSpend).toLocaleString() }}</span> / {{ rule.rewardLimit ? '剩: $' + Math.floor(rule.remainingQuota).toLocaleString() : '無上限' }}</div>
+                        <div v-if="amount > 0 && !rule.isSoldOut && !rule.isExcluded" class="text-emerald-600 font-black text-xs">+{{ rule.points.toLocaleString() }}</div>
+                    </div>
+                </div>
+            </div>
+            <button @click="recordSpend(res)" class="w-full mt-6 bg-slate-900 text-amber-400 py-4 rounded-2xl font-black active:scale-95 shadow-xl">紀錄本筆消費</button>
+        </div>
+    </div>
+
+    <transition name="fade">
+        <div v-if="showSettings" class="modal-blur" @click.self="showSettings = false">
+            <div class="bg-white w-full max-w-sm rounded-[3rem] p-8 shadow-2xl relative">
+                <h2 class="text-xl font-black mb-6">同步系統設定</h2>
+                <div class="space-y-4">
+                    <input v-model="cloudConfig.gasUrl" placeholder="GAS 網址" class="w-full p-4 bg-slate-50 border rounded-2xl text-xs font-bold outline-none">
+                    <input v-model="cloudConfig.sheetId" placeholder="試算表 ID" class="w-full p-4 bg-slate-50 border rounded-2xl text-xs font-bold outline-none">
+                    <button @click="saveSettings" class="w-full py-4 bg-emerald-500 text-white rounded-2xl font-black shadow-lg">儲存設定</button>
+                    <button @click="clearSpendData" class="w-full py-2 text-red-400 font-bold text-[10px] underline mt-4">重置所有卡片進度</button>
+                </div>
+            </div>
+        </div>
+    </transition>
+
+    <transition name="fade">
+        <div v-if="showEditModal" class="fixed inset-0 z-[100] flex items-end justify-center">
+            <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" @click="showEditModal = false"></div>
+            <div class="bg-white w-full max-w-md h-[92vh] rounded-t-[3rem] p-8 flex flex-col relative overflow-hidden shadow-2xl">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-black">卡片詳細設定</h2>
+                    <button v-if="!isNewCard" @click="deleteCard" class="text-red-500 font-bold text-xs bg-red-50 px-4 py-2 rounded-xl">刪除</button>
+                </div>
+                
+                <div class="flex-1 overflow-y-auto space-y-6 pb-24 custom-scroll pr-1">
+                    <div class="grid grid-cols-2 gap-4">
+                        <input v-model="editBuffer.bank" placeholder="銀行" class="p-4 bg-slate-50 rounded-2xl border font-bold text-sm">
+                        <div class="flex flex-col gap-1">
+                            <span class="text-[9px] font-black text-amber-500 ml-2">基本回饋 %</span>
+                            <input v-model.number="editBuffer.baseRate" type="number" step="0.1" class="p-4 bg-amber-50 rounded-2xl border border-amber-200 font-bold text-sm text-amber-600 outline-none">
+                        </div>
+                    </div>
+                    <input v-model="editBuffer.name" placeholder="卡片名稱" class="w-full p-4 bg-slate-50 rounded-2xl border font-bold text-sm">
+
+                    <div v-for="(rule, rIdx) in editBuffer.rules" :key="rIdx" class="p-6 bg-slate-50 rounded-[2.5rem] border relative mb-4">
+                        <button @click="editBuffer.rules.splice(rIdx,1)" class="absolute -top-2 -right-2 w-8 h-8 bg-white text-slate-300 rounded-full shadow border flex items-center justify-center">×</button>
+                        
+                        <div class="space-y-4">
+                            <input v-model="rule.name" placeholder="權益名稱" class="w-full p-3 rounded-xl border font-bold text-sm">
+                            <div class="grid grid-cols-2 gap-2">
+                                <div class="flex items-center bg-white rounded-xl px-3 border text-sm font-bold"><input v-model.number="rule.rate" type="number" step="0.1" class="w-full p-2 outline-none" placeholder="加碼率">%</div>
+                                <div class="flex items-center bg-white rounded-xl px-3 border text-sm font-bold"><input v-model.number="rule.rewardLimit" type="number" class="w-full p-2 outline-none" placeholder="點數上限"></div>
+                            </div>
+
+                            <div class="flex items-center justify-between p-3 bg-white border rounded-xl">
+                                <span class="text-xs font-black text-amber-600">疊加基本回饋 (+{{ editBuffer.baseRate || 0 }}%)</span>
+                                <input type="checkbox" v-model="rule.isStacked" class="w-5 h-5 accent-amber-500">
+                            </div>
+
+                            <div class="bg-white p-3 border rounded-xl grid grid-cols-2 gap-2">
+                                <select v-model="rule.rounding" class="p-2 text-xs font-bold border rounded bg-slate-50"><option value="floor">捨去</option><option value="ceil">進位</option><option value="custom">幾捨幾入</option></select>
+                                <div class="flex flex-col gap-1">
+                                    <span class="text-[8px] text-slate-400 text-center">保留位數</span>
+                                    <input v-model.number="rule.precision" type="number" class="p-1 text-xs border rounded text-center font-bold">
+                                </div>
+                            </div>
+                            <div v-if="rule.rounding === 'custom'" class="flex items-center justify-between p-3 bg-white border rounded-xl">
+                                <span class="text-xs font-black">進位門檻 (0~1)</span>
+                                <input v-model.number="rule.threshold" type="number" step="0.1" class="w-20 p-2 border rounded font-bold text-center text-xs">
+                            </div>
+
+                            <div class="flex justify-between items-center p-3 bg-white border rounded-xl">
+                                <span class="text-xs font-black">階梯利率</span>
+                                <input type="checkbox" v-model="rule.isStepTask">
+                            </div>
+                            <input v-if="rule.isStepTask" v-model="rule.stepRatesRaw" placeholder="例如: 1.5, 3.0" class="w-full p-3 text-xs border rounded font-bold">
+
+                            <div class="flex items-center justify-between p-3 bg-white border rounded-xl">
+                                <span class="text-xs font-black text-red-500">此權益已額滿 (手動停用)</span>
+                                <input type="checkbox" v-model="rule.isSoldOut" class="w-5 h-5 accent-red-500">
+                            </div>
+
+                            <textarea v-model="rule.rawShopGroups" placeholder="指定通路 (分類:店家,店家...)" class="w-full p-3 rounded-xl border text-[11px] h-20 font-bold outline-none"></textarea>
+                            <textarea v-model="rule.rawExcludes" placeholder="排除關鍵字" class="w-full p-3 rounded-xl border text-[11px] h-16 font-bold text-red-400"></textarea>
+                        </div>
+                    </div>
+                    <button @click="addRule" class="w-full py-5 border-4 border-dashed rounded-[2rem] text-slate-300 font-black">+ 新增規則</button>
+                </div>
+                <div class="absolute bottom-0 left-0 right-0 p-8 bg-white"><button @click="saveCard" class="w-full bg-slate-900 text-amber-400 py-5 rounded-[2rem] font-black shadow-2xl">儲存變更</button></div>
+            </div>
+        </div>
+    </transition>
+
+    <transition name="fade"><div v-if="shopModal.show" class="modal-blur" @click.self="shopModal.show = false">
+        <div class="bg-white w-full max-w-sm rounded-[3rem] p-8 max-h-[70vh] flex flex-col shadow-2xl">
+            <h3 class="text-xl font-black mb-6">通路明細</h3>
+            <div class="flex-1 overflow-y-auto custom-scroll space-y-4">
+                <div v-for="(shops, cat) in shopModal.groups" :key="cat">
+                    <div class="text-[10px] font-black text-slate-400 mb-2">{{ cat }}</div>
+                    <div class="flex flex-wrap gap-2"><span v-for="s in shops.split(/[，,]/)" class="bg-slate-50 px-3 py-1.5 rounded-lg border text-xs font-bold">{{ s.trim() }}</span></div>
+                </div>
+            </div>
+            <button @click="shopModal.show = false" class="w-full mt-6 bg-slate-900 text-white py-4 rounded-2xl font-black">關閉</button>
+        </div>
+    </div></transition>
+
+    <button @click="openAddModal" class="fixed bottom-8 right-8 w-16 h-16 bg-amber-400 text-slate-900 rounded-full shadow-2xl flex items-center justify-center text-2xl z-[55] active:scale-90 border-4 border-white transition-all"><i class="fas fa-plus"></i></button>
+</div>
+
+<script>
+const { createApp, ref, computed } = Vue;
+createApp({
+    setup() {
+        const skInput = ref(''); const amount = ref(100); const isSyncing = ref(false); const isSearching = ref(false);
+        const showSettings = ref(false); const showEditModal = ref(false); const isNewCard = ref(false);
+        const editBuffer = ref({ rules: [] }); const toast = ref({ show: false, msg: '' }); 
+        const shopModal = ref({ show: false, groups: {}, excludes: '' });
+        
+        const cloudConfig = ref(JSON.parse(localStorage.getItem('cm_v31_config')) || { gasUrl: '', sheetId: '' });
+        const cards = ref(JSON.parse(localStorage.getItem('cm_v31_cards')) || []);
+        const spendHistory = ref(JSON.parse(localStorage.getItem('cm_v31_spend')) || {});
+        
+        const showToast = (msg, loading = false) => { toast.value = { show: true, msg }; if (!loading) setTimeout(() => toast.value.show = false, 2500); };
+        
+        const pushToCloud = async () => {
+            if (!cloudConfig.value.gasUrl) return; isSyncing.value = true;
+            try {
+                const payload = { type: 'push', sheetId: cloudConfig.value.sheetId, cards: cards.value, spend: spendHistory.value };
+                await fetch(cloudConfig.value.gasUrl, { method: 'POST', mode: 'no-cors', body: JSON.stringify(payload) });
+                showToast('已同步');
+            } catch (e) { showToast('同步失敗'); } finally { isSyncing.value = false; }
+        };
+
+        const syncFromCloud = async () => {
+            if (!cloudConfig.value.gasUrl) return showToast('請先設定 GAS');
+            isSyncing.value = true; showToast('下載中...', true);
+            try {
+                const res = await fetch(`${cloudConfig.value.gasUrl}?type=pull&sheetId=${cloudConfig.value.sheetId}`);
+                const data = await res.json();
+                if (data) { 
+                    cards.value = data.cards || []; spendHistory.value = data.spend || {}; 
+                    localStorage.setItem('cm_v31_cards', JSON.stringify(cards.value)); 
+                    localStorage.setItem('cm_v31_spend', JSON.stringify(spendHistory.value)); 
+                    showToast('獲取成功'); 
+                }
+            } catch (e) { showToast('同步失敗'); } finally { isSyncing.value = false; }
+        };
+
+        const sortedResults = computed(() => {
+            const input = skInput.value.trim().toUpperCase();
+            return cards.value.map(card => {
+                const cardSpent = spendHistory.value[card.id] || {};
+                let displayRate = 0, totalPoints = 0;
+                
+                const filteredRules = card.rules.filter(rule => {
+                    if (!input) return true;
+                    const allIn = rule.shopGroups ? Object.values(rule.shopGroups).join(',').toUpperCase() : '';
+                    return !rule.shopGroups || Object.keys(rule.shopGroups).length === 0 || allIn.includes(input);
+                }).map(rule => {
+                    // 核心計算：智能疊加與階梯
+                    let rate = rule.rate || 0;
+                    if (rule.isStacked) rate += (card.baseRate || 0);
+
+                    if (rule.isStepTask && rule.stepRatesRaw) {
+                        const steps = rule.stepRatesRaw.split(',').map(s => parseFloat(s.trim()));
+                        rate = steps[card.taskCount || 0] ?? steps[steps.length - 1] ?? rate;
+                    }
+                    
+                    let isExcluded = false;
+                    if (input && rule.rawExcludes) {
+                        const ex = rule.rawExcludes.toUpperCase().split(/[，,]/).map(s => s.trim());
+                        if (ex.some(e => e && input.includes(e))) isExcluded = true;
+                    }
+
+                    const spent = cardSpent[rule.name] || 0;
+                    const totalQ = (rule.rewardLimit && rate > 0) ? (rule.rewardLimit / (rate / 100)) : Infinity;
+                    const remain = Math.max(0, totalQ - spent);
+                    let pts = 0;
+                    if (!rule.isSoldOut && !isExcluded && remain > 0) {
+                        const raw = Math.min(amount.value || 0, remain) * (rate / 100);
+                        const f = Math.pow(10, rule.precision || 0);
+                        if (rule.rounding === 'floor') pts = Math.floor(raw * f + 0.0000001) / f;
+                        else if (rule.rounding === 'ceil') pts = Math.ceil(raw * f - 0.0000001) / f;
+                        else {
+                            const thr = rule.threshold ?? 0.5;
+                            const shifted = raw * f;
+                            const intP = Math.floor(shifted + 0.0000001);
+                            pts = ((shifted - intP) >= (thr - 0.0000001) ? intP + 1 : intP) / f;
+                        }
+                        displayRate += rate; totalPoints += pts;
+                    }
+                    return { ...rule, currentRate: rate, currentSpend: spent, remainingQuota: remain, points: pts, isExcluded, hasShopGroups: rule.shopGroups && Object.keys(rule.shopGroups).length > 0 };
+                });
+                return { ...card, displayRate, filteredRules, totalPoints, hasStepTask: card.rules.some(r => r.isStepTask) };
+            }).sort((a, b) => b.totalPoints - a.totalPoints || b.displayRate - a.displayRate);
+        });
+
+        return { 
+            skInput, amount, isSyncing, isSearching, sortedResults, showSettings, showEditModal, isNewCard, editBuffer, toast, shopModal, cloudConfig, 
+            syncFromCloud,
+            filteredSuggestions: computed(() => {
+                if (!skInput.value) return [];
+                const query = skInput.value.toUpperCase();
+                const s = new Set();
+                cards.value.forEach(c => c.rules.forEach(r => {
+                    if (r.shopGroups) Object.values(r.shopGroups).forEach(shops => {
+                        shops.split(/[，,]/).forEach(name => { if (name.trim().toUpperCase().includes(query)) s.add(name.trim()); });
+                    });
+                }));
+                return Array.from(s).slice(0, 5);
+            }),
+            selectSuggestion: (name) => { skInput.value = name; isSearching.value = false; },
+            openAddModal: () => { isNewCard.value = true; editBuffer.value = { id: 'c'+Date.now(), bank: '', name: '', baseRate: 1.0, taskCount: 0, rules: [] }; showEditModal.value = true; },
+            openEditModal: (card) => { 
+                isNewCard.value = false; 
+                const buffer = JSON.parse(JSON.stringify(card));
+                buffer.rules = buffer.rules.map(r => ({ ...r, rawShopGroups: r.shopGroups ? Object.entries(r.shopGroups).map(([k,v]) => `${k}:${v}`).join('\n') : "", rawExcludes: r.rawExcludes || "", rounding: r.rounding || 'floor', threshold: r.threshold ?? 0.5, precision: r.precision ?? 0 }));
+                editBuffer.value = buffer; showEditModal.value = true; 
+            },
+            addRule: () => editBuffer.value.rules.push({ name: '', rate: 3.0, isStacked: true, rounding: 'floor', precision: 0, threshold: 0.5, isSoldOut: false, rawShopGroups: '', rawExcludes: '', isStepTask: false, stepRatesRaw: '' }),
+            saveCard: () => {
+                const rules = editBuffer.value.rules.map(r => {
+                    const groups = {}; if (r.rawShopGroups) r.rawShopGroups.split('\n').forEach(line => { const [k, v] = line.split(':'); if (k && v) groups[k.trim()] = v.trim(); });
+                    return { ...r, shopGroups: groups };
+                });
+                const data = { ...editBuffer.value, rules };
+                if (isNewCard.value) cards.value.push(data); else cards.value[cards.value.findIndex(c => c.id === data.id)] = data;
+                localStorage.setItem('cm_v31_cards', JSON.stringify(cards.value)); showEditModal.value = false; pushToCloud();
+            },
+            updateCardTask: (id, delta) => { 
+                const card = cards.value.find(c => c.id === id); 
+                if(card) { card.taskCount = Math.max(0, (card.taskCount || 0) + delta); localStorage.setItem('cm_v31_cards', JSON.stringify(cards.value)); pushToCloud(); } 
+            },
+            resetRuleProgress: (cardId, ruleName) => { if (confirm(`重置「${ruleName}」進度？`)) { if (spendHistory.value[cardId]) { delete spendHistory.value[cardId][ruleName]; localStorage.setItem('cm_v31_spend', JSON.stringify(spendHistory.value)); pushToCloud(); } } },
+            recordSpend: (card) => {
+                if (!spendHistory.value[card.id]) spendHistory.value[card.id] = {};
+                card.filteredRules.forEach(r => { if(!r.isSoldOut && !r.isExcluded) spendHistory.value[card.id][r.name] = (spendHistory.value[card.id][r.name] || 0) + amount.value; });
+                localStorage.setItem('cm_v31_spend', JSON.stringify(spendHistory.value)); showToast('已紀錄'); pushToCloud();
+            },
+            showShopModal: (rule) => { shopModal.value = { show: true, groups: rule.shopGroups || {} }; },
+            deleteCard: () => { if (confirm('刪除卡片？')) { cards.value = cards.value.filter(c => c.id !== editBuffer.value.id); localStorage.setItem('cm_v31_cards', JSON.stringify(cards.value)); showEditModal.value = false; pushToCloud(); }},
+            saveSettings: () => { localStorage.setItem('cm_v31_config', JSON.stringify(cloudConfig.value)); showSettings.value = false; showToast('已儲存'); },
+            clearSpendData: () => { if (confirm('重置所有進度？')) { spendHistory.value = {}; cards.value.forEach(c => c.taskCount = 0); localStorage.setItem('cm_v31_spend', "{}"); localStorage.setItem('cm_v31_cards', JSON.stringify(cards.value)); showSettings.value = false; pushToCloud(); } }
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
